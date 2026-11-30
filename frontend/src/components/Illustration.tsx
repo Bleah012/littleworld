@@ -80,19 +80,21 @@ export function Fox({ variant = "fox" }: { variant?: string }) {
       <path d="m180 192 4 34 19-22" fill="var(--color-snow)" />
       <ellipse cx="147" cy="263" rx="21" ry="10" fill={coat} />
       <ellipse cx="199" cy="263" rx="21" ry="10" fill={coat} />
-      <path
-        d="M218 192q37-8 36-46"
-        fill="none"
-        stroke="var(--color-charcoal-ink)"
-        strokeWidth="22"
-      />
-      <path
-        d="M218 192q37-8 36-46"
-        fill="none"
-        stroke={coat}
-        strokeWidth="16"
-      />
-      <path d="m249 139 5 7m8-2-7 8" fill="none" strokeWidth="4" />
+      <g className="pip-waving-paw">
+        <path
+          d="M218 192q37-8 36-46"
+          fill="none"
+          stroke="var(--color-charcoal-ink)"
+          strokeWidth="22"
+        />
+        <path
+          d="M218 192q37-8 36-46"
+          fill="none"
+          stroke={coat}
+          strokeWidth="16"
+        />
+        <path d="m249 139 5 7m8-2-7 8" fill="none" strokeWidth="4" />
+      </g>
     </g>
   )
 }
