@@ -6,19 +6,22 @@ import Illustration, {
   type World,
 } from "./components/Illustration"
 import Modal from "./components/Modal"
-import Adventure from "./activities/Adventure"
+import Adventure, { playDifficulties, type Difficulty } from "./activities/Adventure"
+import usePicks from "./hooks/usePicks"
 import useProgress from "./hooks/useProgress"
+import Catalog, { type CatalogItem, type CatalogKind } from "./requests/Catalog"
+import MyPicks, { PickDetails } from "./requests/MyPicks"
 import RequestsPanel from "./requests/RequestsPanel.jsx"
 
-type Page = "Home" | "Learn" | "Games" | "Stories" | "Create" | "My Stars"
+type Page = "Home" | "Play" | "Shop" | "Workshops" | "Create" | "My Stars"
 const nav: {
   name: Page
   icon: IconName
 }[] = [
   { name: "Home", icon: "home" },
-  { name: "Learn", icon: "learn" },
-  { name: "Games", icon: "games" },
-  { name: "Stories", icon: "book" },
+  { name: "Play", icon: "games" },
+  { name: "Shop", icon: "bag" },
+  { name: "Workshops", icon: "learn" },
   { name: "Create", icon: "brush" },
 ]
 const worlds: {
@@ -31,60 +34,87 @@ const worlds: {
   {
     id: "abc",
     title: "ABC Land",
-    description: "Letters, words & wonder",
+    description: "Word puzzles and language quests",
     tag: "Learn",
     icon: "learn",
   },
   {
     id: "numbers",
     title: "Number World",
-    description: "Little numbers, big fun",
+    description: "Maths puzzles and number patterns",
     tag: "Learn",
     icon: "learn",
   },
   {
     id: "games",
     title: "Game Zone",
-    description: "Ready, set, let's play!",
+    description: "Crack patterns, shapes and secret codes",
     tag: "Play",
     icon: "games",
   },
   {
     id: "stories",
     title: "Story Forest",
-    description: "Every book is an adventure",
+    description: "Read short adventures with Pip",
     tag: "Read",
     icon: "book",
   },
   {
     id: "create",
     title: "Creative Corner",
-    description: "Let your ideas bloom",
+    description: "Draw freely or try a picture idea",
     tag: "Make",
     icon: "brush",
   },
   {
     id: "explore",
     title: "Discovery World",
-    description: "A world of happy surprises",
+    description: "Explore nature, light and space",
     tag: "Explore",
     icon: "globe",
   },
 ]
 
+const activityCategories = {
+  All: { icon: "sparkles", worlds: worlds.map((world) => world.id) },
+  Learn: { icon: "learn", worlds: ["abc", "numbers", "explore"] },
+  Games: { icon: "games", worlds: ["games", "numbers"] },
+  Stories: { icon: "book", worlds: ["stories"] },
+  Create: { icon: "brush", worlds: ["create"] },
+} satisfies Record<string, { icon: IconName; worlds: World[] }>
+type ActivityCategory = keyof typeof activityCategories
+const heroSubtitle = "Big possibilities."
+
+const pageIntro: Record<Exclude<Page, "Home">, { title: string; description: string }> = {
+  Play: { title: "Choose your adventure.", description: "Find puzzles, games and stories to explore at your pace." },
+  Shop: { title: "Less scrolling. More making.", description: "Explore activity kits and pick something you'd like to make." },
+  Workshops: { title: "A little spark. A big idea.", description: "See what you can make, read, and explore in each workshop." },
+  Create: { title: "Imagine. Make. Smile.", description: "Pick your colours and see where your ideas take you." },
+  "My Stars": { title: "Look at you shine!", description: "Every star is something wonderful you tried." },
+}
+
 export default function App() {
   const [page, setPage] = useState<Page>("Home")
+  const [activityCategory, setActivityCategory] = useState<ActivityCategory>("All")
   const [activity, setActivity] = useState<World | null>(null)
   const [sound, setSound] = useState(false)
-  const [modal, setModal] = useState<"avatar" | "gate" | "parent" | "products" | "services" | null>(null)
-  const grownUpsButton = useRef<HTMLButtonElement>(null)
-  const [gate, setGate] = useState("")
-  const [gateHint, setGateHint] = useState(false)
+  const [modal, setModal] = useState<"avatar" | "parent" | "accessibility" | "pick-details" | "picks" | CatalogKind | null>(null)
+  const main = useRef<HTMLElement>(null)
+  const dialogOpener = useRef<HTMLButtonElement>(null)
+  const [selectedItem, setSelectedItem] = useState<{ kind: CatalogKind; item: CatalogItem } | null>(null)
   const [largeText, setLargeText] = useState(false)
   const [reducedMotion, setReducedMotion] = useState(false)
-  const [difficulty, setDifficulty] = useState("Explorer")
-  const [sessionLimit, setSessionLimit] = useState("15 minutes")
+  const [homeMotionPaused, setHomeMotionPaused] = useState(false)
+  const [difficulty, setDifficulty] = useState<Difficulty>("Auto")
+  const [breakReminder, setBreakReminder] = useState(0)
   const { progress, complete, setAvatar } = useProgress()
+  const { picks, savePick, removePick } = usePicks()
+  const selectedPick = selectedItem && picks.find((pick) =>
+    pick.kind === selectedItem.kind && pick.id === selectedItem.item.id)
+  const openParent = (trigger: HTMLButtonElement) => {
+    dialogOpener.current = trigger
+    setModal("parent")
+  }
   const speak = (text: string) => {
     if (!sound || !("speechSynthesis" in window)) return
     window.speechSynthesis.cancel()
@@ -99,9 +129,13 @@ export default function App() {
     },
     [],
   )
+  const scrollBehavior = (): ScrollBehavior =>
+    reducedMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
   const go = (name: Page) => {
     setPage(name)
-    window.scrollTo({ top: 0, behavior: "smooth" })
+    if (name === "Home" || name === "Play") setActivityCategory("All")
+    window.scrollTo({ top: 0, behavior: scrollBehavior() })
+    requestAnimationFrame(() => main.current?.focus({ preventScroll: true }))
   }
   const toggleSound = () => {
     if (sound && "speechSynthesis" in window) window.speechSynthesis.cancel()
@@ -114,22 +148,44 @@ export default function App() {
       window.speechSynthesis.speak(u)
     }
   }
-  const visibleWorlds =
-    page === "Learn"
-      ? worlds.filter((w) => ["abc", "numbers", "explore"].includes(w.id))
-      : page === "Games"
-        ? worlds.filter((w) => ["games", "numbers"].includes(w.id))
-        : page === "Stories"
-          ? worlds.filter((w) => w.id === "stories")
-          : page === "Create"
-            ? worlds.filter((w) => w.id === "create")
-            : worlds
+  const canFilterWorlds = page === "Home" || page === "Play"
+  const visibleWorlds = worlds.filter((world) => {
+    if (page === "Create") return world.id === "create"
+    return !canFilterWorlds || activityCategories[activityCategory].worlds.some((id) => id === world.id)
+  })
+  const catalogKind = page === "Shop" ? "products" : page === "Workshops" ? "services" : null
+  const comfortSettings = (
+    <>
+      <label className="setting-row">
+        <span>Spoken instructions</span>
+        <input type="checkbox" checked={sound} onChange={toggleSound} />
+      </label>
+      <label className="setting-row">
+        <span>Larger text</span>
+        <input type="checkbox" checked={largeText} onChange={(event) => setLargeText(event.target.checked)} />
+      </label>
+      <label className="setting-row">
+        <span>Less animation</span>
+        <input type="checkbox" checked={reducedMotion} onChange={(event) => setReducedMotion(event.target.checked)} />
+      </label>
+    </>
+  )
   return (
     <div
       className={`app ${largeText ? "large-text" : ""} ${
         reducedMotion ? "reduce-motion" : ""
       }`}
     >
+      <a className="skip-link" href="#main-content">Skip to main content</a>
+      <div className="utility-bar">
+        <span>Ages 8–12</span>
+        <div>
+          <button type="button" onClick={() => setModal("accessibility")}>Accessibility</button>
+          <button type="button" onClick={(event) => openParent(event.currentTarget)}>
+            For grown-ups
+          </button>
+        </div>
+      </div>
       <header className="site-header">
         <div className="header-inner">
           <button
@@ -183,76 +239,98 @@ export default function App() {
               <svg viewBox="70 20 190 190" aria-hidden="true">
                 <Fox variant={progress.avatar} />
               </svg>
-              <span className="online-dot" />
             </button>
           </div>
         </div>
       </header>
-      <main className="main-container">
+      <main className="main-container" id="main-content" ref={main} tabIndex={-1}>
         {page === "Home" ? (
-          <section className="hero">
+          <section className="hero" data-motion-paused={homeMotionPaused}>
+            <div className="hero-globe" aria-hidden="true" />
             <div className="hero-copy">
               <div className="greeting-pill">
                 <span className="tiny-sun">
                   <Icon name="sparkles" size={15} />
                 </span>{" "}
-                A little world for big imaginations
+                Learn, play and create
               </div>
               <h1>
-                Hi, little
-                <br />
-                <span className="explorer-word">
-                  explorer!
-                  <svg viewBox="0 0 300 16" aria-hidden="true">
-                    <path d="M3 9Q133-2 292 10" />
-                  </svg>
-                </span>
-                <span className="greeting-spark">
-                  <Icon name="sparkles" size={38} />
+                Small world.{" "}
+                <span className="hero-title-line">
+                  <span className="sr-only">{heroSubtitle}</span>
+                  <span aria-hidden="true">
+                    {Array.from(heroSubtitle, (letter, index) => (
+                      <span
+                        className="hero-letter"
+                        style={{ animationDelay: `${140 + index * 54}ms` }}
+                        key={index}
+                      >
+                        {letter}
+                      </span>
+                    ))}
+                  </span>
                 </span>
               </h1>
               <p>
-                Big adventures start with little you.
-                <br />
-                What shall we discover today?
+                Play your way. Make something great.
               </p>
               <button
                 className="primary-button explore-button"
-                onClick={() =>
-                  document.getElementById("worlds")?.scrollIntoView({
-                    behavior: reducedMotion ? "instant" : "smooth",
-                    block: "center",
-                  })
-                }
+                onClick={() => {
+                  const section = document.getElementById("worlds")
+                  section?.focus({ preventScroll: true })
+                  section?.scrollIntoView({ behavior: scrollBehavior(), block: "start" })
+                }}
               >
-                Let's explore <Icon name="arrow" size={22} />
+                Find your next adventure <Icon name="arrow" size={21} />
               </button>
-              <div className="hero-note">Learn. Play. Make a little magic.</div>
+              <div className="hero-links">
+                <button type="button" onClick={() => go("Shop")}>
+                  Explore activity kits <Icon name="arrow" size={17} />
+                </button>
+                <button type="button" onClick={() => go("Workshops")}>
+                  Discover workshops <Icon name="arrow" size={17} />
+                </button>
+              </div>
+              <button
+                className="hero-motion-button"
+                type="button"
+                onClick={() => setHomeMotionPaused((paused) => !paused)}
+              >
+                <Icon name={homeMotionPaused ? "play" : "pause"} size={15} />
+                {homeMotionPaused ? "Play animations" : "Pause animations"}
+              </button>
             </div>
             <StorybookDoodles />
           </section>
         ) : (
           <section className="page-intro">
-            <span className="eyebrow">YOUR NEXT LITTLE ADVENTURE</span>
-            <h1>
-              {page === "My Stars"
-                ? "Look at you shine!"
-                : page === "Learn"
-                  ? "A little wonder. A lot to learn."
-                  : page === "Games"
-                    ? "Let's play, explorer!"
-                    : page === "Stories"
-                      ? "Once upon a little world…"
-                      : "Imagine. Make. Smile."}
-            </h1>
-            <p>
-              {page === "My Stars"
-                ? "Every star is something wonderful you tried."
-                : "Pick something you love. Pip will show you the way."}
-            </p>
+            <h1>{pageIntro[page].title}</h1>
+            <p>{pageIntro[page].description}</p>
           </section>
         )}
-        {page === "My Stars" ? (
+        {catalogKind ? (
+          <>
+            <div className="catalog-toolbar">
+              <button className="secondary-button picks-button" type="button" onClick={(event) => {
+                dialogOpener.current = event.currentTarget
+                setModal("picks")
+              }}>
+                <Icon name="star" size={18} /> My picks <span className="picks-count">{picks.length}</span>
+              </button>
+            </div>
+            <Catalog
+              key={catalogKind}
+              kind={catalogKind}
+              picks={picks}
+              onView={(item, trigger) => {
+                dialogOpener.current = trigger
+                setSelectedItem({ kind: catalogKind, item })
+                setModal("pick-details")
+              }}
+            />
+          </>
+        ) : page === "My Stars" ? (
           <section className="rewards-page">
             <div className="reward-summary">
               <Icon name="star" size={72} />
@@ -299,30 +377,41 @@ export default function App() {
           </section>
         ) : (
           <>
-            <section className="worlds-section" id="worlds">
+            <section className="worlds-section" id="worlds" tabIndex={-1} aria-labelledby="worlds-title">
               <div className="section-heading">
                 <div>
-                  <h2>
+                  <h2 id="worlds-title">
                     {page === "Home"
                       ? "Where will you go today?"
-                      : page === "Stories"
-                        ? "Pick a story, get cozy."
-                        : page === "Create"
-                          ? "Your ideas belong here."
-                          : "Choose your adventure"}
+                      : page === "Create" ? "Creative Corner" : "Explore the worlds"}
                   </h2>
-                  <p>
-                    {page === "Home"
-                      ? "Pick a world. Let the adventure begin."
-                      : page === "Stories"
-                        ? "A little story about growing something wonderful."
-                        : "Small steps. Big discoveries."}
-                  </p>
+                  {page === "Home" && <p>Pick a category or jump into any world.</p>}
                 </div>
-                <span className="little-label">
-                  <Icon name="sparkles" size={18} /> So much to discover
-                </span>
               </div>
+              {canFilterWorlds && (
+                <>
+                  <div className="activity-filters" role="group" aria-label="Filter activities">
+                    {(Object.keys(activityCategories) as ActivityCategory[]).map((category) => (
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        data-category={category}
+                        aria-pressed={activityCategory === category}
+                        key={category}
+                        onClick={() => setActivityCategory(category)}
+                      >
+                        <span className="activity-filter-icon">
+                          <Icon name={activityCategories[category].icon} size={18} />
+                        </span>
+                        <span>{category}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <p className="sr-only" role="status">
+                    {visibleWorlds.length} {visibleWorlds.length === 1 ? "world" : "worlds"} shown
+                  </p>
+                </>
+              )}
               <div
                 className={`world-grid ${
                   page !== "Home" ? "filtered-grid" : ""
@@ -362,7 +451,7 @@ export default function App() {
                 ))}
               </div>
             </section>
-            <section className="bottom-panels">
+            {page === "Home" && <section className="bottom-panels">
               <div className="daily-adventure">
                 <div className="daily-art">
                   <Illustration kind="numbers" />
@@ -413,8 +502,22 @@ export default function App() {
                     : "Your first star is just an adventure away!"}
                 </p>
               </button>
-            </section>
+            </section>}
           </>
+        )}
+        {page === "Home" && (
+          <section className="family-links" aria-label="Kits and workshops">
+            <button className="family-card card-create" type="button" onClick={() => go("Shop")}>
+              <span className="family-icon"><Icon name="bag" size={27} /></span>
+              <span className="family-copy"><strong>Activity kits</strong><span>Take your creativity off-screen.</span></span>
+              <Icon name="arrow" size={20} />
+            </button>
+            <button className="family-card card-explore" type="button" onClick={() => go("Workshops")}>
+              <span className="family-icon"><Icon name="learn" size={27} /></span>
+              <span className="family-copy"><strong>Workshops</strong><span>Try something new together.</span></span>
+              <Icon name="arrow" size={20} />
+            </button>
+          </section>
         )}
         <section className="pip-note">
           <span className="pip-mini">
@@ -437,23 +540,15 @@ export default function App() {
           <span>No ads. Just adventures.</span>
           <span className="footer-dot">·</span>
           <button
-            ref={grownUpsButton}
-            onClick={() => {
-              setModal("gate")
-              setGate("")
-              setGateHint(false)
-            }}
+            onClick={(event) => openParent(event.currentTarget)}
           >
-            <Icon name="lock" size={15} /> Grown-ups corner{" "}
+            Grown-ups corner{" "}
             <Icon name="arrow" size={15} />
           </button>
         </div>
       </footer>
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        {[
-          ...nav.slice(0, 4),
-          { name: "My Stars" as Page, icon: "star" as IconName },
-        ].map((n) => (
+        {nav.map((n) => (
           <button
             key={n.name}
             onClick={() => go(n.name)}
@@ -461,7 +556,7 @@ export default function App() {
             aria-current={page === n.name ? "page" : undefined}
           >
             <Icon name={n.icon} size={23} />
-            <span>{n.name === "My Stars" ? "Stars" : n.name}</span>
+            <span>{n.name}</span>
           </button>
         ))}
       </nav>
@@ -473,7 +568,8 @@ export default function App() {
           sound={sound}
           toggleSound={toggleSound}
           difficulty={difficulty}
-          playMinutes={Number.parseInt(sessionLimit, 10)}
+          onDifficultyChange={setDifficulty}
+          playMinutes={breakReminder}
           onComplete={complete}
           onClose={() => {
             setActivity(null)
@@ -508,59 +604,16 @@ export default function App() {
           </p>
         </Modal>
       )}
-      {modal === "gate" && (
-        <Modal
-          title="A little gate for grown-ups"
-          onClose={() => setModal(null)}
-          returnFocus={grownUpsButton}
-        >
-          <div className="parent-gate">
-            <div className="gate-icon">
-              <Icon name="lock" size={35} />
-            </div>
-            <p>
-              This corner is for parents and teachers.
-              <br />
-              Ask your grown-up to join you.
-            </p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                if (gate.trim() === "12") setModal("parent")
-                else setGateHint(true)
-              }}
-            >
-              <label htmlFor="gate-answer">What is 7 + 5?</label>
-              <input
-                autoComplete="off"
-                id="gate-answer"
-                inputMode="numeric"
-                value={gate}
-                onChange={(e) => setGate(e.target.value)}
-                placeholder="Your answer"
-              />
-              {gateHint && (
-                <p className="gate-hint" role="status">
-                  Not quite. Ask a grown-up to help.
-                </p>
-              )}
-              <button className="primary-button" type="submit">
-                Open grown-ups corner <Icon name="arrow" />
-              </button>
-            </form>
-          </div>
-        </Modal>
-      )}
       {modal === "parent" && (
-        <Modal title="Grown-ups corner" onClose={() => setModal(null)} returnFocus={grownUpsButton}>
+        <Modal title="Grown-ups corner" onClose={() => setModal(null)} returnFocus={dialogOpener}>
           <div className="parent-dashboard">
             <p>A little snapshot of your explorer's journey.</p>
             <div className="button-row grown-ups-actions">
               <button className="primary-button" type="button" onClick={() => setModal("products")}>
-                Products <Icon name="arrow" />
+                Kit requests <Icon name="arrow" />
               </button>
               <button className="primary-button" type="button" onClick={() => setModal("services")}>
-                Services <Icon name="arrow" />
+                Workshop requests <Icon name="arrow" />
               </button>
             </div>
             <div className="parent-stats">
@@ -591,46 +644,26 @@ export default function App() {
               ))}
             </div>
             <h3>Make it feel right</h3>
+            {comfortSettings}
             <label className="setting-row">
-              <span>Spoken instructions</span>
-              <input type="checkbox" checked={sound} onChange={toggleSound} />
-            </label>
-            <label className="setting-row">
-              <span>Larger text</span>
-              <input
-                type="checkbox"
-                checked={largeText}
-                onChange={(e) => setLargeText(e.target.checked)}
-              />
-            </label>
-            <label className="setting-row">
-              <span>Less animation</span>
-              <input
-                type="checkbox"
-                checked={reducedMotion}
-                onChange={(e) => setReducedMotion(e.target.checked)}
-              />
-            </label>
-            <label className="setting-row">
-              <span>Explorer level</span>
+              <span>Difficulty</span>
               <select
                 value={difficulty}
-                onChange={(e) => setDifficulty(e.target.value)}
+                onChange={(event) => setDifficulty(event.target.value as Difficulty)}
               >
-                <option>Beginner</option>
-                <option>Explorer</option>
-                <option>Super Explorer</option>
+                {playDifficulties.map((option) => <option key={option}>{option}</option>)}
               </select>
             </label>
             <label className="setting-row">
-              <span>Suggested playtime</span>
+              <span>Break reminder</span>
               <select
-                value={sessionLimit}
-                onChange={(e) => setSessionLimit(e.target.value)}
+                value={breakReminder}
+                onChange={(event) => setBreakReminder(Number(event.target.value))}
               >
-                <option>10 minutes</option>
-                <option>15 minutes</option>
-                <option>20 minutes</option>
+                <option value={0}>Off</option>
+                <option value={10}>10 minutes</option>
+                <option value={15}>15 minutes</option>
+                <option value={20}>20 minutes</option>
               </select>
             </label>
             <p className="privacy-note">
@@ -639,10 +672,42 @@ export default function App() {
           </div>
         </Modal>
       )}
+      {modal === "accessibility" && (
+        <Modal title="Accessibility" onClose={() => setModal(null)}>
+          <p className="modal-description">Choose how you like to explore.</p>
+          {comfortSettings}
+        </Modal>
+      )}
+      {modal === "pick-details" && selectedItem && (
+        <Modal title={selectedItem.item.name} returnFocus={dialogOpener} onClose={() => {
+          setSelectedItem(null)
+          setModal(null)
+        }}>
+          <PickDetails
+            kind={selectedItem.kind}
+            item={selectedItem.item}
+            savedQuantity={selectedPick?.quantity}
+            onSave={(quantity) => savePick(selectedItem.kind, selectedItem.item, quantity)}
+            onViewPicks={() => {
+              setSelectedItem(null)
+              setModal("picks")
+            }}
+          />
+        </Modal>
+      )}
+      {modal === "picks" && (
+        <Modal title="My picks" returnFocus={dialogOpener} onClose={() => setModal(null)}>
+          <MyPicks picks={picks} onRemove={removePick} />
+        </Modal>
+      )}
       {(modal === "products" || modal === "services") && (
-        <Modal key={modal} title={modal === "products" ? "Products" : "Services"}
-          onClose={() => setModal(null)} returnFocus={grownUpsButton}>
-          <RequestsPanel kind={modal} onBack={() => setModal("parent")} />
+        <Modal key={modal} title={modal === "products" ? "Kit requests" : "Workshop requests"}
+          onClose={() => setModal(null)} returnFocus={dialogOpener}>
+          <RequestsPanel
+            kind={modal}
+            picks={picks}
+            onBack={() => setModal("parent")}
+          />
         </Modal>
       )}
     </div>

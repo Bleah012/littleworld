@@ -85,7 +85,8 @@ function ServiceForm({ services, serviceId, submit, busy }) {
   )
 }
 
-export default function RequestsPanel({ kind, onBack }) {
+/** @param {{ kind: "products" | "services", onBack: () => void, picks: import("../hooks/usePicks").CatalogPick[] }} props */
+export default function RequestsPanel({ kind, onBack, picks }) {
   const isService = kind === "services"
   const itemName = isService ? "service" : "product"
   const endpoint = isService ? "/service-requests" : "/order-requests"
@@ -100,8 +101,10 @@ export default function RequestsPanel({ kind, onBack }) {
   const [busy, setBusy] = useState(false)
   const heading = useRef(null)
   const attempt = useRef(null)
+  const needsCatalog = view.kind === "catalog" || (isService && view.kind === "edit")
 
   useEffect(() => {
+    if (!needsCatalog) return
     const controller = new AbortController()
     apiRequest(`/${kind}`, { signal: controller.signal })
       .then((data) => {
@@ -111,7 +114,7 @@ export default function RequestsPanel({ kind, onBack }) {
         if (!controller.signal.aborted) setCatalogError(failure.message)
       })
     return () => controller.abort()
-  }, [kind, fetchVersion])
+  }, [kind, fetchVersion, needsCatalog])
 
   useEffect(() => {
     if (view.kind !== "catalog") heading.current?.focus()
@@ -126,7 +129,7 @@ export default function RequestsPanel({ kind, onBack }) {
     show(session ? next : { kind: "sign-in", next })
   }
 
-  async function run(action) {
+  async function run(action, retryView = view.kind === "create" ? view : requestsView) {
     setBusy(true)
     setError("")
     try {
@@ -135,7 +138,7 @@ export default function RequestsPanel({ kind, onBack }) {
       if (failure.status === 401 && session) {
         setSession(null)
         setRequests(null)
-        setView({ kind: "sign-in", next: view.kind === "create" ? view : requestsView })
+        setView({ kind: "sign-in", next: retryView })
         setError("Your session has ended. Sign in again.")
       } else {
         setError(failure.message)
@@ -192,6 +195,7 @@ export default function RequestsPanel({ kind, onBack }) {
   }
 
   function createRequest(details) {
+    if (!session) return
     const selection = JSON.stringify(details)
     const previous = attempt.current
     if (!previous || previous.selection !== selection || previous.email !== session.email) {
@@ -204,7 +208,7 @@ export default function RequestsPanel({ kind, onBack }) {
       })
       attempt.current = null
       show({ kind: "receipt", receipt, item: view.item, quantity: details.quantity })
-    })
+    }, { ...view, quantity: details.quantity })
   }
 
   function editRequest(details) {
@@ -232,14 +236,17 @@ export default function RequestsPanel({ kind, onBack }) {
   }
 
   const backToRequests = view.kind === "edit" || view.kind === "cancel"
+  const backLabel = view.kind === "catalog" ? "Grown-ups corner" : backToRequests ? "My requests" : "Back to catalog"
+  function goBack() {
+    if (view.kind === "catalog") onBack()
+    else show(backToRequests ? requestsView : catalogView)
+  }
   return (
     <div className="request-panel" aria-busy={busy}>
       <div className="button-row request-actions">
-        <button className="secondary-button" type="button" disabled={busy} onClick={
-          view.kind === "catalog" ? onBack : () => show(backToRequests ? requestsView : catalogView)
-        }>
+        <button className="secondary-button" type="button" disabled={busy} onClick={goBack}>
           <Icon name="back" />
-          {view.kind === "catalog" ? "Grown-ups corner" : backToRequests ? "My requests" : `Back to ${kind}`}
+          {backLabel}
         </button>
         {view.kind === "catalog" && (
           <button className="secondary-button" type="button" disabled={busy} onClick={openRequests}>My requests</button>
@@ -268,17 +275,31 @@ export default function RequestsPanel({ kind, onBack }) {
             : items.length === 0 ? <p>No {kind} are available right now.</p>
             : (
               <ul className="request-list" aria-label={isService ? "Service catalog" : "Product catalog"}>
-                {items.map((item) => (
-                  <li className="request-card" key={item.id}>
-                    <div>
-                      <h3>{item.name}</h3>
-                      <p>{item.description}</p>
-                      {isService && <p>{item.durationMinutes} minutes</p>}
-                    </div>
-                    <button className="primary-button" type="button" aria-label={`Request ${item.name}`}
-                      onClick={() => { setNotice(""); open({ kind: "create", item }) }}>Request</button>
-                  </li>
-                ))}
+                {items.map((item) => {
+                  const pick = picks.find((entry) => entry.kind === kind && entry.id === item.id)
+                  return (
+                    <li className="request-card" key={item.id}>
+                      <div>
+                        <h3>{item.name}</h3>
+                        <p>{item.description}</p>
+                        {isService && <p>{item.durationMinutes} minutes</p>}
+                        {pick && (
+                          <p className="pick-chip">
+                            <Icon name="check" size={16} /> {isService ? "In My picks" : `In My picks · Qty ${pick.quantity}`}
+                          </p>
+                        )}
+                      </div>
+                      <button className="primary-button" type="button"
+                        aria-label={pick ? `Review pick: ${item.name}` : `Request ${item.name}`}
+                        onClick={() => {
+                          setNotice("")
+                          open({ kind: "create", item, quantity: pick?.quantity ?? 1 })
+                        }}>
+                        {pick ? "Review pick" : "Request"}
+                      </button>
+                    </li>
+                  )
+                })}
               </ul>
             )}
         </>
@@ -287,7 +308,9 @@ export default function RequestsPanel({ kind, onBack }) {
       {view.kind === "sign-in" && (
         <section className="request-card request-section">
           <h3 ref={heading} tabIndex={-1}>Guardian sign-in</h3>
-          <p>Sign in to send and manage your requests.</p>
+          <p>{view.next.kind === "create"
+            ? `Sign in to review the request for ${isService ? "" : `${view.next.quantity} × `}${view.next.item.name}.`
+            : "Sign in to view and manage your requests."}</p>
           <GuardianForm key="sign-in" email={view.email} submit={login} busy={busy}
             canResend={view.resend} />
           <button className="secondary-button" type="button" disabled={busy} onClick={() => {
@@ -327,7 +350,7 @@ export default function RequestsPanel({ kind, onBack }) {
             {view.kind === "create" ? `Request ${view.item.name}` : `Edit ${view.request.itemName} request`}
           </h3>
           {!isService && (
-            <QuantityForm initialQuantity={view.kind === "create" ? 1 : view.request.quantity}
+            <QuantityForm initialQuantity={view.kind === "create" ? view.quantity : view.request.quantity}
               submit={view.kind === "create"
                 ? (quantity) => createRequest({ productId: view.item.id, quantity })
                 : (quantity) => editRequest({ quantity })}

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import Icon from "../components/Icon"
 import Illustration, { type World } from "../components/Illustration"
 import Modal from "../components/Modal"
-import getQuestion from "./questions.js"
+import getQuestion, { questionRoundCount, questionsPerRound } from "./questions.js"
 
 const story = [
   {
@@ -18,13 +18,51 @@ const story = [
     art: "create" as World,
   },
 ]
+const secondStory = [
+  { text: "Pip spotted a paper boat bobbing near the bank. A beetle on board was waving a tiny leaf like a flag.", art: "stories" as World },
+  { text: "The current carried the boat towards a rock. Pip set a long twig across the water so the beetle could climb ashore.", art: "explore" as World },
+  { text: "Together they folded a new boat and sailed it in a quiet puddle. This time, Pip made two seats.", art: "create" as World },
+]
+const stories = [
+  { title: "Pip & the tiny seed", pages: story },
+  { title: "Pip & the paper boat", pages: secondStory },
+]
 const titles: Record<World, string> = {
   abc: "ABC Land",
   numbers: "Number World",
-  games: "Shape Safari",
-  stories: "Pip & the tiny seed",
+  games: "Game Zone",
+  stories: "Story Forest",
   create: "Creative Corner",
   explore: "Discovery World",
+}
+
+const levels = ["Easy", "Medium", "Challenge"] as const
+export const playDifficulties = ["Auto", ...levels] as const
+export type Difficulty = (typeof playDifficulties)[number]
+
+const initialRun = { round: 0, step: 0, solved: false, level: 1 }
+
+function readRun(key: string, rounds: number, steps: number) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null")
+    if (Number.isInteger(saved)) {
+      // Older versions saved only the step and required a correct answer to advance.
+      const step = Math.min(steps - 1, Math.max(0, Number(saved)))
+      return { ...initialRun, step, solved: step > 0 }
+    }
+    if (
+      saved &&
+      Number.isInteger(saved.round) && saved.round >= 0 && saved.round < rounds &&
+      Number.isInteger(saved.step) && saved.step >= 0 && saved.step < steps &&
+      Number.isInteger(saved.level) && saved.level >= 0 && saved.level < levels.length &&
+      typeof saved.solved === "boolean"
+    ) {
+      return { round: Number(saved.round), step: Number(saved.step), solved: saved.solved as boolean, level: Number(saved.level) }
+    }
+  } catch {
+    /* Storage is optional. */
+  }
+  return initialRun
 }
 
 export default function Adventure({
@@ -35,6 +73,7 @@ export default function Adventure({
   sound,
   toggleSound,
   difficulty,
+  onDifficultyChange,
   playMinutes,
 }: {
   kind: World
@@ -43,33 +82,38 @@ export default function Adventure({
   speak: (text: string) => void
   sound: boolean
   toggleSound: () => void
-  difficulty: string
+  difficulty: Difficulty
+  onDifficultyChange: (difficulty: Difficulty) => void
   playMinutes: number
 }) {
-  const [step, setStep] = useState(() => {
-    try {
-      const savedStep = Number(localStorage.getItem(`little-world-step-${kind}`))
-      return Number.isInteger(savedStep)
-        ? Math.min(2, Math.max(0, savedStep))
-        : 0
-    } catch {
-      return 0
-    }
-  })
+  const storageKey = `little-world-step-${kind}`
+  const roundCount = kind === "stories" ? stories.length : questionRoundCount
+  const stepCount = kind === "stories" ? story.length : questionsPerRound
+  const [run, setRun] = useState(() => readRun(storageKey, roundCount, stepCount))
+  const { round, step, solved, level } = run
+  const nextRound = (round + 1) % roundCount
+  const storyRound = stories[round]
   const [answer, setAnswer] = useState("")
-  const [done, setDone] = useState(false)
-  const [exit, setExit] = useState(false)
+  const [showHint, setShowHint] = useState(false)
+  const [done, setDone] = useState<"earned" | "played" | null>(null)
   const [paused, setPaused] = useState(false)
   const [breakTime, setBreakTime] = useState(false)
-  const q = getQuestion(kind, step, difficulty)
+  const roundLevel = difficulty === "Auto" ? levels[level] : difficulty
+  const q = getQuestion(kind, step, roundLevel, round)
   const isCorrect = answer === q?.correct
+  const stepHeading = useRef<HTMLElement>(null)
+  const doneHeading = useRef<HTMLHeadingElement>(null)
   const nextQuestionButton = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     nextQuestionButton.current?.focus()
   }, [isCorrect])
+  useEffect(() => {
+    if (done) doneHeading.current?.focus()
+  }, [done])
 
   useEffect(() => {
+    if (!(playMinutes > 0)) return
     const timer = window.setTimeout(
       () => setBreakTime(true),
       playMinutes * 60_000,
@@ -77,103 +121,88 @@ export default function Adventure({
     return () => window.clearTimeout(timer)
   }, [playMinutes])
   useEffect(() => {
+    if (kind === "create") return
     try {
-      localStorage.setItem(`little-world-step-${kind}`, String(step))
+      const saved = done ? { ...initialRun, round: nextRound, level } : run
+      localStorage.setItem(storageKey, JSON.stringify(saved))
     } catch {
       /* Storage is optional. */
     }
-  }, [step, kind])
-  const finish = () => {
-    setDone(true)
-    onComplete(kind)
-    speak("Great job! You earned a star!")
-    try {
-      localStorage.removeItem(`little-world-step-${kind}`)
-    } catch {
-      /* Storage is optional. */
+  }, [done, kind, level, nextRound, run, storageKey])
+  const finish = (earned: boolean) => {
+    setDone(earned ? "earned" : "played")
+    if (earned) {
+      onComplete(kind)
+      speak("Great job! You earned a star!")
     }
   }
-  const next = () => {
-    if (step === 2) finish()
-    else {
-      setStep((s) => s + 1)
-      setAnswer("")
+  const resetAnswer = () => {
+    setAnswer("")
+    setShowHint(false)
+  }
+  const focusStep = () => requestAnimationFrame(() => stepHeading.current?.focus())
+  const startRound = (roundNumber: number) => {
+    setRun({ ...initialRun, round: roundNumber, level })
+    resetAnswer()
+    setDone(null)
+  }
+  const next = (gotIt = false) => {
+    const earned = solved || gotIt
+    if (step === stepCount - 1) {
+      finish(kind === "stories" || earned)
+      return
     }
+    const nextLevel = q && difficulty === "Auto"
+      ? Math.min(levels.length - 1, Math.max(0, level + (gotIt && !showHint ? 1 : -1)))
+      : level
+    setRun({ round, step: step + 1, solved: earned, level: nextLevel })
+    resetAnswer()
+    focusStep()
   }
   return (
     <Modal
-      title={titles[kind]}
+      title={kind === "stories" ? storyRound.title : titles[kind]}
       wide={kind === "create"}
-      onClose={() => (done ? onClose() : setExit(true))}
+      onClose={onClose}
     >
-      {exit ? (
-        <div className="exit-panel">
-          <Illustration kind="stories" />
-          <h3>Go back to your world?</h3>
-          <p>Your adventure will be waiting.</p>
-          <div className="button-row">
-            <button className="secondary-button" onClick={onClose}>
-              Yes, go home
-            </button>
-            <button className="primary-button" onClick={() => setExit(false)}>
-              Keep playing <Icon name="play" />
-            </button>
-          </div>
+      {breakTime && (
+        <div className="play-reminder">
+          <p role="status">Want a stretch? You can take a break whenever you like.</p>
+          <button className="secondary-button" onClick={() => setBreakTime(false)}>
+            Dismiss reminder
+          </button>
         </div>
-      ) : done ? (
+      )}
+      {done ? (
         <div className="celebration">
           <div className="big-earned-star">
-            <Icon name="star" size={90} />
+            <Icon name={done === "earned" ? "star" : "sparkles"} size={90} />
           </div>
-          <div className="confetti-dots" />
-          <span className="eyebrow">ONE MORE LITTLE VICTORY</span>
-          <h3>You're a superstar!</h3>
-          <p>You earned a star for your adventure.</p>
+          <h3 ref={doneHeading} tabIndex={-1}>{done === "earned" ? "You're a superstar!" : "Round complete!"}</h3>
+          <p>{done === "earned" ? "You earned a star for your adventure." : "Ready to explore something new?"}</p>
           <div className="button-row">
             <button
               className="secondary-button"
               onClick={() => {
-                setStep(0)
-                setAnswer("")
-                setDone(false)
+                startRound(nextRound)
+                focusStep()
               }}
             >
-              Play again <Icon name="restart" />
+              {kind === "stories" ? "Read another story" : kind === "create" ? "Keep drawing" : "Try another round"} <Icon name="restart" />
             </button>
             <button className="primary-button" onClick={onClose}>
               Back to my world <Icon name="home" />
             </button>
           </div>
         </div>
-      ) : breakTime ? (
-        <div className="pause-panel">
-          <Icon name="heart" size={56} />
-          <h3>Time for a little stretch!</h3>
-          <p className="modal-description">
-            Rest your eyes and wiggle your toes.
-          </p>
-          <div className="button-row" style={{ marginTop: 25 }}>
-            <button className="secondary-button" onClick={onClose}>
-              Go home
-            </button>
-            <button
-              className="primary-button"
-              onClick={() => setBreakTime(false)}
-            >
-              Keep exploring <Icon name="play" />
-            </button>
-          </div>
-        </div>
       ) : kind === "create" ? (
-        <Drawing onComplete={finish} speak={speak} />
+        <Drawing onComplete={() => finish(true)} speak={speak} />
       ) : (
         <>
           <div className="activity-tools">
-            <div className="step-dots" aria-label={`Step ${step + 1} of 3`}>
-              {[0, 1, 2].map((i) => (
-                <span className={i <= step ? "filled" : ""} key={i} />
-              ))}
-            </div>
+            <span className="activity-step" role="status">
+              {kind === "stories" ? "Page" : "Question"} {step + 1} of {stepCount}
+            </span>
             <div className="button-row">
               <button
                 className="icon-button"
@@ -187,8 +216,9 @@ export default function Adventure({
                 className="icon-button"
                 aria-label="Start again"
                 onClick={() => {
-                  setStep(0)
-                  setAnswer("")
+                  setPaused(false)
+                  startRound(round)
+                  focusStep()
                 }}
               >
                 <Icon name="restart" />
@@ -206,7 +236,7 @@ export default function Adventure({
                 disabled={!sound}
                 onClick={() =>
                   speak(
-                    kind === "stories" ? story[step].text : (q?.instruction ?? ""),
+                    kind === "stories" ? storyRound.pages[step].text : (q?.instruction ?? ""),
                   )
                 }
               >
@@ -227,24 +257,51 @@ export default function Adventure({
             </div>
           ) : kind === "stories" ? (
             <div className="storybook">
-              <Illustration kind={story[step].art} />
-              <p>{story[step].text}</p>
+              <label className="play-setting">
+                <span>Story</span>
+                <select
+                  value={round}
+                  onChange={(event) => startRound(Number(event.target.value))}
+                >
+                  {stories.map(({ title }, index) => <option key={title} value={index}>{title}</option>)}
+                </select>
+              </label>
+              <Illustration kind={storyRound.pages[step].art} />
+              <p ref={(element) => { stepHeading.current = element }} tabIndex={-1}>{storyRound.pages[step].text}</p>
               <div className="button-row">
                 <button
                   className="secondary-button"
                   disabled={step === 0}
-                  onClick={() => setStep((s) => s - 1)}
+                  onClick={() => {
+                    setRun({ ...run, step: step - 1 })
+                    focusStep()
+                  }}
                 >
                   <Icon name="back" /> Back
                 </button>
-                <button className="primary-button" onClick={next}>
-                  {step === 2 ? "The end!" : "Next page"} <Icon name="arrow" />
+                <button className="primary-button" onClick={() => next()}>
+                  {step === stepCount - 1 ? "The end!" : "Next page"} <Icon name="arrow" />
                 </button>
               </div>
             </div>
           ) : q && (
             <div className="quiz">
-              <h3>{q.instruction}</h3>
+              <div className="difficulty-control">
+                <label className="play-setting">
+                  <span>Difficulty</span>
+                  <select
+                    value={difficulty}
+                    onChange={(event) => {
+                      onDifficultyChange(event.target.value as Difficulty)
+                      resetAnswer()
+                    }}
+                  >
+                    {playDifficulties.map((option) => <option key={option}>{option}</option>)}
+                  </select>
+                </label>
+                {difficulty === "Auto" && <span className="current-level">{roundLevel}</span>}
+              </div>
+              <h3 ref={(element) => { stepHeading.current = element }} tabIndex={-1}>{q.instruction}</h3>
               {q.stars ? (
                 <div className="counting-stars" aria-hidden="true">
                   {Array.from({ length: q.stars }, (_, i) => (
@@ -265,10 +322,11 @@ export default function Adventure({
                     disabled={isCorrect}
                     onClick={() => {
                       setAnswer(option)
+                      if (option !== q.correct) setShowHint(true)
                       speak(option === q.correct ? "Great job!" : q.hint)
                     }}
                   >
-                    {kind === "games" && (
+                    {q.shapes && (
                       <svg viewBox="0 0 80 70" aria-hidden="true">
                         {option === "Circle" ? (
                           <circle cx="40" cy="35" r="27" fill="#d6b854" />
@@ -296,24 +354,29 @@ export default function Adventure({
                 }`}
                 aria-live="polite"
               >
-                {answer &&
-                  (isCorrect ? (
+                {isCorrect ? (
                     <>
                       <Icon name="check" /> Great job! You found it.
                     </>
-                  ) : (
-                    <>Almost! {q.hint}</>
-                  ))}
+                ) : showHint ? q.hint : null}
               </div>
-              {isCorrect && (
+              {isCorrect ? (
                 <button
                   ref={nextQuestionButton}
                   className="primary-button"
-                  onClick={next}
+                  onClick={() => next(true)}
                 >
-                  {step === 2 ? "Collect my star" : "Let's try another"}{" "}
-                  <Icon name={step === 2 ? "star" : "arrow"} />
+                  {step === stepCount - 1 ? "Collect my star" : "Next question"}{" "}
+                  <Icon name={step === stepCount - 1 ? "star" : "arrow"} />
                 </button>
+              ) : (
+                <div className="button-row">
+                  <button className="secondary-button" onClick={() => {
+                    setShowHint(true)
+                    speak(q.hint)
+                  }}>Show hint</button>
+                  <button className="secondary-button" onClick={() => next()}>Skip <Icon name="arrow" /></button>
+                </div>
               )}
             </div>
           )}
@@ -321,6 +384,22 @@ export default function Adventure({
       )}
     </Modal>
   )
+}
+
+const drawingPrompts = [
+  "Design a treehouse with a secret entrance.",
+  "Draw a planet with weather you invent.",
+  "Make a map for Pip's next adventure.",
+  "Invent an animal that lives under the sea.",
+]
+const paperColor = "#fffdf9"
+const drawingStorageKey = "little-world-drawing"
+const maxUndoSteps = 15
+
+type DrawingHistory = { frames: ImageData[]; index: number }
+
+function captureDrawing(ctx: CanvasRenderingContext2D) {
+  return ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height)
 }
 
 function Drawing({
@@ -331,14 +410,21 @@ function Drawing({
   speak: (text: string) => void
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const clearButton = useRef<HTMLButtonElement>(null)
+  const keepButton = useRef<HTMLButtonElement>(null)
+  const clearPromptId = useId()
   const previous = useRef<{
+    pointerId: number
     x: number
     y: number
   } | null>(null)
   const [color, setColor] = useState("#8b6bc1")
   const [eraser, setEraser] = useState(false)
+  const [history, setHistory] = useState<DrawingHistory | null>(null)
   const [clear, setClear] = useState(false)
+  const [drawingNotice, setDrawingNotice] = useState("")
   const [saved, setSaved] = useState(false)
+  const [promptIndex, setPromptIndex] = useState(-1)
   const colors = [
     "#8b6bc1",
     "#ee9b63",
@@ -349,70 +435,136 @@ function Drawing({
     "#3e394b",
   ]
   useEffect(() => {
-    const ctx = canvasRef.current?.getContext("2d")
-    if (ctx) {
-      ctx.fillStyle = "#fffdf9"
-      ctx.fillRect(0, 0, 900, 500)
-      try {
-        const savedDrawing = localStorage.getItem("little-world-drawing")
-        if (savedDrawing) {
-          const image = new Image()
-          image.onload = () => ctx.drawImage(image, 0, 0)
-          image.src = savedDrawing
-        }
-      } catch {
-        /* Drawing still works when browser storage is unavailable. */
-      }
+    const ctx = canvasRef.current?.getContext("2d", { willReadFrequently: true })
+    if (!ctx) return
+    ctx.fillStyle = paperColor
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+
+    let savedDrawing = ""
+    try {
+      savedDrawing = localStorage.getItem(drawingStorageKey) ?? ""
+    } catch {
+      /* Drawing still works when browser storage is unavailable. */
+    }
+    const beginHistory = () => setHistory({ frames: [captureDrawing(ctx)], index: 0 })
+    if (!savedDrawing.startsWith("data:image/png;base64,")) {
+      beginHistory()
+      return
+    }
+    const image = new Image()
+    image.onload = () => {
+      ctx.drawImage(image, 0, 0)
+      beginHistory()
+    }
+    image.onerror = beginHistory
+    image.src = savedDrawing
+    return () => {
+      image.onload = null
+      image.onerror = null
     }
   }, [])
-  const preserveDrawing = () => {
+  useEffect(() => {
+    if (clear) keepButton.current?.focus()
+  }, [clear])
+
+  const dismissClear = () => {
+    setClear(false)
+    clearButton.current?.focus()
+  }
+  const preserveDrawing = (canvas: HTMLCanvasElement) => {
     try {
-      localStorage.setItem(
-        "little-world-drawing",
-        canvasRef.current!.toDataURL("image/png"),
-      )
+      localStorage.setItem(drawingStorageKey, canvas.toDataURL("image/png"))
     } catch {
       /* A drawing can always be downloaded with Save. */
     }
   }
-  const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    return {
-      x: ((e.clientX - rect.left) * 900) / rect.width,
-      y: ((e.clientY - rect.top) * 500) / rect.height,
-    }
+  const recordEdit = (ctx: CanvasRenderingContext2D) => {
+    if (!history) return
+    const frame = captureDrawing(ctx)
+    // Erasing blank paper is not a new edit and should preserve redo.
+    const previousPixels = new Uint32Array(history.frames[history.index].data.buffer)
+    const pixels = new Uint32Array(frame.data.buffer)
+    if (pixels.every((pixel, index) => pixel === previousPixels[index])) return
+
+    const frames = [...history.frames.slice(0, history.index + 1), frame].slice(-(maxUndoSteps + 1))
+    setHistory({ frames, index: frames.length - 1 })
+    setSaved(false)
+    setDrawingNotice("")
+    preserveDrawing(ctx.canvas)
   }
-  const paint = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!previous.current) return
-    const ctx = canvasRef.current!.getContext("2d")!
-    const p = point(e)
+  const moveHistory = (direction: -1 | 1) => {
+    if (!history || previous.current || clear) return
+    const index = history.index + direction
+    const frame = history.frames[index]
+    const ctx = canvasRef.current?.getContext("2d")
+    if (!frame || !ctx) return
+
+    ctx.putImageData(frame, 0, 0)
+    setHistory({ frames: history.frames, index })
+    setSaved(false)
+    setDrawingNotice(direction === -1 ? "Change undone." : "Change restored.")
+    preserveDrawing(ctx.canvas)
+  }
+  const clearDrawing = () => {
+    const ctx = canvasRef.current?.getContext("2d")
+    if (!ctx || !history || previous.current) return
+    ctx.fillStyle = paperColor
+    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+    recordEdit(ctx)
+    setDrawingNotice("Drawing cleared.")
+    dismissClear()
+  }
+  const paint = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = event.currentTarget
+    const ctx = canvas.getContext("2d")
+    if (!ctx) return
+
+    const rect = canvas.getBoundingClientRect()
+    const scaleX = canvas.width / canvas.clientWidth
+    const scaleY = canvas.height / canvas.clientHeight
+    const x = (event.clientX - rect.left - canvas.clientLeft) * scaleX
+    const y = (event.clientY - rect.top - canvas.clientTop) * scaleY
+    const start = previous.current
+    if (start?.x === x && start.y === y) return
+
+    const paintColor = eraser ? paperColor : color
+    const width = eraser ? Math.max(24, 16 * scaleX) : 9
     ctx.beginPath()
-    ctx.moveTo(previous.current.x, previous.current.y)
-    ctx.lineTo(p.x, p.y)
-    ctx.strokeStyle = eraser ? "#fffdf9" : color
-    ctx.lineWidth = eraser ? 35 : 9
-    ctx.lineCap = "round"
-    ctx.stroke()
-    previous.current = p
+    if (start) {
+      ctx.moveTo(start.x, start.y)
+      ctx.lineTo(x, y)
+      ctx.strokeStyle = paintColor
+      ctx.lineWidth = width
+      ctx.lineCap = "round"
+      ctx.stroke()
+    } else {
+      ctx.arc(x, y, width / 2, 0, Math.PI * 2)
+      ctx.fillStyle = paintColor
+      ctx.fill()
+    }
+    previous.current = { pointerId: event.pointerId, x, y }
+  }
+  const endStroke = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (previous.current?.pointerId !== event.pointerId) return
+    previous.current = null
+    const ctx = event.currentTarget.getContext("2d")
+    if (ctx) recordEdit(ctx)
   }
   const stamp = () => {
-    const ctx = canvasRef.current!.getContext("2d")!
+    const ctx = canvasRef.current?.getContext("2d")
+    if (!ctx || !history || previous.current || clear) return
+    const centerX = 100 + Math.random() * 650
+    const centerY = 80 + Math.random() * 340
     ctx.fillStyle = color
     ctx.beginPath()
     for (let i = 0; i < 10; i++) {
       const r = i % 2 ? 20 : 44
       const a = (i * Math.PI) / 5 - Math.PI / 2
-      const x = 100 + Math.random() * 650
-      if (i === 0) {
-        previous.current = { x, y: 80 + Math.random() * 340 }
-      }
-      const center = previous.current!
-      ctx.lineTo(center.x + Math.cos(a) * r, center.y + Math.sin(a) * r)
+      ctx.lineTo(centerX + Math.cos(a) * r, centerY + Math.sin(a) * r)
     }
     ctx.closePath()
     ctx.fill()
-    previous.current = null
-    preserveDrawing()
+    recordEdit(ctx)
   }
   const save = () => {
     const link = document.createElement("a")
@@ -423,8 +575,22 @@ function Drawing({
     speak("Your masterpiece is saved!")
   }
   return (
-    <div className="drawing">
-      <p>Make something wonderfully you.</p>
+    <div className="drawing" onKeyDown={(event) => {
+      if (clear || !(event.ctrlKey || event.metaKey) || event.altKey) return
+      const key = event.key.toLowerCase()
+      if (key !== "z" && key !== "y") return
+      event.preventDefault()
+      moveHistory(key === "y" || event.shiftKey ? 1 : -1)
+    }}>
+      <div className="drawing-ideas">
+        <button
+          className="secondary-button"
+          onClick={() => setPromptIndex((index) => (index + 1) % drawingPrompts.length)}
+        >
+          {promptIndex < 0 ? "Give me a drawing idea" : "Another idea"} <Icon name="sparkles" size={18} />
+        </button>
+        <p role="status">{drawingPrompts[promptIndex]}</p>
+      </div>
       <div className="drawing-toolbar">
         <button
           className={`icon-button ${!eraser ? "tool-active" : ""}`}
@@ -435,12 +601,12 @@ function Drawing({
           <Icon name="brush" />
         </button>
         <button
-          className={`icon-button ${eraser ? "tool-active" : ""}`}
+          className={`secondary-button drawing-tool ${eraser ? "tool-active" : ""}`}
           onClick={() => setEraser(true)}
-          aria-label="Eraser"
+          type="button"
           aria-pressed={eraser}
         >
-          <Icon name="eraser" />
+          <Icon name="eraser" size={19} /> Eraser
         </button>
         <div className="color-tools">
           {colors.map((c) => (
@@ -460,59 +626,87 @@ function Drawing({
         <button
           className="icon-button"
           aria-label="Add a star sticker"
+          disabled={!history}
           onClick={stamp}
         >
           <Icon name="star" />
         </button>
         <button
-          className="icon-button"
-          aria-label="Clear drawing"
-          onClick={() => setClear(true)}
+          className="secondary-button drawing-tool"
+          type="button"
+          aria-disabled={clear || !history || history.index === 0}
+          aria-keyshortcuts="Control+Z Meta+Z"
+          onClick={() => moveHistory(-1)}
         >
-          <Icon name="trash" />
+          <Icon name="undo" size={19} /> Undo
+        </button>
+        <button
+          className="secondary-button drawing-tool"
+          type="button"
+          aria-disabled={clear || !history || history.index === history.frames.length - 1}
+          aria-keyshortcuts="Control+Y Meta+Y Control+Shift+Z Meta+Shift+Z"
+          onClick={() => moveHistory(1)}
+        >
+          <Icon name="redo" size={19} /> Redo
+        </button>
+        <button
+          className="secondary-button drawing-tool"
+          type="button"
+          ref={clearButton}
+          disabled={!history}
+          aria-expanded={clear}
+          onClick={() => {
+            if (previous.current) return
+            setDrawingNotice("")
+            setClear(true)
+          }}
+        >
+          <Icon name="trash" size={19} /> Clear drawing
         </button>
       </div>
+      {clear && (
+        <section className="clear-confirm" aria-labelledby={clearPromptId} onKeyDown={(event) => {
+          if (event.key !== "Escape") return
+          event.preventDefault()
+          dismissClear()
+        }}>
+          <h3 id={clearPromptId}>Clear the whole drawing?</h3>
+          <div className="button-row">
+            <button className="secondary-button" type="button" ref={keepButton} onClick={dismissClear}>
+              Keep my picture
+            </button>
+            <button className="primary-button" type="button" onClick={clearDrawing}>
+              Yes, clear drawing
+            </button>
+          </div>
+        </section>
+      )}
+      <p className="sr-only" role="status">{drawingNotice}</p>
       <canvas
         ref={canvasRef}
         width="900"
         height="500"
-        aria-label="Drawing canvas. Draw with a mouse or finger, or use the star sticker button with your keyboard."
-        onPointerDown={(e) => {
-          previous.current = point(e)
-          e.currentTarget.setPointerCapture(e.pointerId)
-          paint(e)
+        tabIndex={0}
+        aria-label="Drawing canvas. Draw or erase with a mouse or finger, or use the star sticker button with your keyboard."
+        onPointerDown={(event) => {
+          if (!history || clear || previous.current || event.button !== 0) return
+          event.preventDefault()
+          event.currentTarget.focus({ preventScroll: true })
+          event.currentTarget.setPointerCapture(event.pointerId)
+          paint(event)
         }}
-        onPointerMove={paint}
-        onPointerUp={() => {
-          previous.current = null
-          preserveDrawing()
+        onPointerMove={(event) => {
+          if (previous.current?.pointerId === event.pointerId) paint(event)
         }}
-        onPointerCancel={() => {
-          previous.current = null
+        onPointerUp={(event) => {
+          if (previous.current?.pointerId === event.pointerId) paint(event)
+          endStroke(event)
         }}
+        onPointerCancel={endStroke}
+        onLostPointerCapture={endStroke}
       />
-      {clear && (
-        <div className="clear-confirm">
-          <p>Start a fresh picture?</p>
-          <button className="secondary-button" onClick={() => setClear(false)}>
-            Keep my picture
-          </button>
-          <button
-            className="primary-button"
-            onClick={() => {
-              const ctx = canvasRef.current!.getContext("2d")!
-              ctx.fillStyle = "#fffdf9"
-              ctx.fillRect(0, 0, 900, 500)
-              preserveDrawing()
-              setClear(false)
-            }}
-          >
-            Yes, start fresh
-          </button>
-        </div>
-      )}
       <div className="button-row">
-        <button className="secondary-button" onClick={save}>
+        <button className="secondary-button" onClick={save} disabled={!history}>
           <Icon name="save" />
           {saved ? "Saved! Save again" : "Save my picture"}
         </button>

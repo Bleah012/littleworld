@@ -1,7 +1,13 @@
 import type { CSSProperties } from "react"
 
-export type IconName = "home" | "learn" | "games" | "book" | "brush" | "star" | "sound" | "muted" | "arrow" | "close" | "lock" | "check" | "play" | "back" | "save" | "trash" | "eraser" | "sparkles" | "heart" | "pause" | "restart" | "globe"
+export type IconName = "home" | "learn" | "games" | "book" | "brush" | "star" | "sound" | "muted" | "arrow" | "close" | "lock" | "check" | "play" | "back" | "save" | "trash" | "eraser" | "undo" | "redo" | "sparkles" | "heart" | "pause" | "restart" | "globe" | "bag"
 const paths: Record<IconName, React.ReactNode> = {
+  bag: (
+    <>
+      <path d="M4 7h16l1 14H3L4 7Z" />
+      <path d="M8 8V6a4 4 0 0 1 8 0v2" />
+    </>
+  ),
   home: (
     <>
       <path d="m3 10 9-7 9 7v10H3z" />
@@ -46,6 +52,8 @@ const paths: Record<IconName, React.ReactNode> = {
   ),
   arrow: <path d="M4 12h16m-6-6 6 6-6 6" />,
   back: <path d="M20 12H4m6-6-6 6 6 6" />,
+  undo: <path d="M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3" />,
+  redo: <path d="m15 5 5 5-5 5m5-5H10a5 5 0 0 0 0 10h3" />,
   close: <path d="m6 6 12 12M6 18 18 6" />,
   lock: (
     <>

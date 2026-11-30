@@ -7,6 +7,10 @@ class ApiError extends Error {
   }
 }
 
+/**
+ * @param {string} path
+ * @param {{ method?: string, body?: Record<string, unknown>, token?: string, signal?: AbortSignal }} [options]
+ */
 export async function apiRequest(path, { method = "GET", body, token, signal } = {}) {
   let response
   try {
