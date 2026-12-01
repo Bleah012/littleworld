@@ -60,5 +60,3 @@ pnpm.cmd --dir backend test
 ```
 
 Start each module on a feature branch from `main`. Open a pull request and merge after teammate review and both CI jobs pass.
-
-**Abraham Barasa's contribution** includes the frontend redesign and activities, the Firebase catalog and guardian request flows, and the local setup and CI workflow.
