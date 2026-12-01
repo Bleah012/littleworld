@@ -1,4 +1,6 @@
+import { createLayout, stagger } from "animejs"
 import { useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 import Icon, { type IconName } from "./components/Icon"
 import Illustration, {
   Fox,
@@ -84,6 +86,7 @@ const activityCategories = {
 } satisfies Record<string, { icon: IconName; worlds: World[] }>
 type ActivityCategory = keyof typeof activityCategories
 const heroSubtitle = "Big possibilities."
+const reducedMotionQuery = "(prefers-reduced-motion: reduce)"
 
 const pageIntro: Record<Exclude<Page, "Home">, { title: string; description: string }> = {
   Play: { title: "Choose your adventure.", description: "Find puzzles, games and stories to explore at your pace." },
@@ -100,6 +103,8 @@ export default function App() {
   const [sound, setSound] = useState(false)
   const [modal, setModal] = useState<"avatar" | "parent" | "accessibility" | "pick-details" | "picks" | CatalogKind | null>(null)
   const main = useRef<HTMLElement>(null)
+  const worldGrid = useRef<HTMLDivElement>(null)
+  const worldLayout = useRef<ReturnType<typeof createLayout> | null>(null)
   const dialogOpener = useRef<HTMLButtonElement>(null)
   const [selectedItem, setSelectedItem] = useState<{ kind: CatalogKind; item: CatalogItem } | null>(null)
   const [largeText, setLargeText] = useState(false)
@@ -129,8 +134,44 @@ export default function App() {
     },
     [],
   )
+  useEffect(() => {
+    const query = window.matchMedia(reducedMotionQuery)
+    const stopLayout = () => {
+      worldLayout.current?.revert()
+      worldLayout.current = null
+    }
+    query.addEventListener("change", stopLayout)
+    return () => {
+      query.removeEventListener("change", stopLayout)
+      stopLayout()
+    }
+  }, [page, reducedMotion, homeMotionPaused])
+
   const scrollBehavior = (): ScrollBehavior =>
-    reducedMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"
+    reducedMotion || window.matchMedia(reducedMotionQuery).matches ? "instant" : "smooth"
+  const filterWorlds = (category: ActivityCategory) => {
+    if (category === activityCategory) return
+
+    worldLayout.current?.revert()
+    worldLayout.current = null
+    if (!worldGrid.current || homeMotionPaused || scrollBehavior() === "instant") {
+      setActivityCategory(category)
+      return
+    }
+
+    // Only record tiles that are part of the next category.
+    const tiles = activityCategories[category].worlds.map((world) => `[data-world="${world}"]`).join(", ")
+    const layout = createLayout(worldGrid.current, {
+      children: tiles,
+      duration: 260,
+      ease: "out(3)",
+      enterFrom: { opacity: 0.7, transform: "translateY(6px)" },
+    })
+    worldLayout.current = layout
+    layout.update(() => {
+      flushSync(() => setActivityCategory(category))
+    }, { delay: stagger(20) })
+  }
   const go = (name: Page) => {
     setPage(name)
     if (name === "Home" || name === "Play") setActivityCategory("All")
@@ -301,7 +342,7 @@ export default function App() {
                 {homeMotionPaused ? "Play animations" : "Pause animations"}
               </button>
             </div>
-            <StorybookDoodles />
+            <StorybookDoodles paused={homeMotionPaused} reducedMotion={reducedMotion} />
           </section>
         ) : (
           <section className="page-intro">
@@ -398,7 +439,7 @@ export default function App() {
                         data-category={category}
                         aria-pressed={activityCategory === category}
                         key={category}
-                        onClick={() => setActivityCategory(category)}
+                        onClick={() => filterWorlds(category)}
                       >
                         <span className="activity-filter-icon">
                           <Icon name={activityCategories[category].icon} size={18} />
@@ -413,41 +454,43 @@ export default function App() {
                 </>
               )}
               <div
+                ref={worldGrid}
                 className={`world-grid ${
                   page !== "Home" ? "filtered-grid" : ""
                 }`}
               >
                 {visibleWorlds.map((w) => (
-                  <button
-                    className={`activity-card card-${w.id}`}
-                    key={w.id}
-                    onClick={() => {
-                      setActivity(w.id)
-                      speak(`Welcome to ${w.title}. Let's explore!`)
-                    }}
-                  >
-                    <span className="card-art">
-                      <Illustration kind={w.id} />
-                      {progress.completed.includes(w.id) && (
-                        <span
-                          className="completed-badge"
-                          aria-label="Completed"
-                        >
-                          <Icon name="check" size={15} />
+                  <div className="world-grid-tile" data-world={w.id} key={w.id}>
+                    <button
+                      className={`activity-card card-${w.id}`}
+                      onClick={() => {
+                        setActivity(w.id)
+                        speak(`Welcome to ${w.title}. Let's explore!`)
+                      }}
+                    >
+                      <span className="card-art">
+                        <Illustration kind={w.id} />
+                        {progress.completed.includes(w.id) && (
+                          <span
+                            className="completed-badge"
+                            aria-label="Completed"
+                          >
+                            <Icon name="check" size={15} />
+                          </span>
+                        )}
+                      </span>
+                      <h3>{w.title}</h3>
+                      <p>{w.description}</p>
+                      <span className="card-bottom">
+                        <span>
+                          <Icon name={w.icon} size={15} /> {w.tag}
                         </span>
-                      )}
-                    </span>
-                    <h3>{w.title}</h3>
-                    <p>{w.description}</p>
-                    <span className="card-bottom">
-                      <span>
-                        <Icon name={w.icon} size={15} /> {w.tag}
+                        <span className="card-arrow">
+                          <Icon name="arrow" size={19} />
+                        </span>
                       </span>
-                      <span className="card-arrow">
-                        <Icon name="arrow" size={19} />
-                      </span>
-                    </span>
-                  </button>
+                    </button>
+                  </div>
                 ))}
               </div>
             </section>
