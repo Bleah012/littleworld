@@ -220,9 +220,10 @@ svg { flex-shrink: 0; }
   text-underline-offset: 4px;
 }
 .world-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px; }
+.world-grid-tile { display: grid; min-width: 0; }
 .activity-card { padding: 23px; border: 2px solid var(--ink); border-radius: var(--radius-cards); background: var(--color-snow); text-align: left; min-width: 0; position: relative; }
-.activity-card:nth-child(3n + 1) { transform: rotate(-1deg); }
-.activity-card:nth-child(3n) { transform: rotate(1deg); }
+:where(.world-grid-tile:nth-child(3n + 1)) .activity-card { transform: rotate(-1deg); }
+:where(.world-grid-tile:nth-child(3n)) .activity-card { transform: rotate(1deg); }
 .activity-card:hover { transform: translateY(-6px) rotate(0); background: var(--color-snow); }
 .card-abc, .art-abc { --art-accent: var(--color-ember-orange); }
 .card-numbers, .art-numbers { --art-accent: var(--color-mint-wash); }

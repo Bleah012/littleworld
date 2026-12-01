@@ -1,3 +1,5 @@
+import PlanetDoodle from "./PlanetDoodle"
+
 export type World = "abc" | "numbers" | "games" | "stories" | "create" | "explore"
 
 export function Fox({ variant = "fox" }: { variant?: string }) {
@@ -99,7 +101,10 @@ export function Fox({ variant = "fox" }: { variant?: string }) {
   )
 }
 
-export function StorybookDoodles() {
+export function StorybookDoodles({ paused, reducedMotion }: {
+  paused: boolean
+  reducedMotion: boolean
+}) {
   return (
     <div className="storybook-doodles" aria-hidden="true">
       <svg
@@ -135,28 +140,7 @@ export function StorybookDoodles() {
         />
         <path d="M44 51v7m19-7v7m-19 8q10 10 20 0" strokeLinecap="round" />
       </svg>
-      <svg
-        className="doodle doodle-planet"
-        viewBox="0 0 170 140"
-        fill="none"
-        stroke="var(--color-charcoal-ink)"
-        strokeWidth="2.5"
-      >
-        <circle cx="84" cy="69" r="40" fill="var(--color-powder-blue)" />
-        <path d="M63 38q20 11 35 4M49 65q18 4 23 16m19 12 20 8" />
-        <ellipse
-          cx="84"
-          cy="71"
-          rx="75"
-          ry="17"
-          transform="rotate(-25 84 71)"
-        />
-        <path
-          d="m142 18 3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"
-          fill="var(--color-snow)"
-        />
-        <circle cx="20" cy="25" r="3" fill="var(--color-charcoal-ink)" />
-      </svg>
+      <PlanetDoodle paused={paused} reducedMotion={reducedMotion} />
       <svg
         className="doodle doodle-flower"
         viewBox="0 0 130 155"
