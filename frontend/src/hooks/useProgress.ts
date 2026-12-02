@@ -1,9 +1,14 @@
 import { useEffect, useState } from "react"
+
+export const explorerAvatars = ["fox", "panda", "bunny"] as const
+export const explorerNames = { fox: "Fox", panda: "Panda", bunny: "Bunny" } as const
+type ExplorerAvatar = (typeof explorerAvatars)[number]
+
 export type Progress = {
   stars: number
   completed: string[]
   sessions: number
-  avatar: string
+  avatar: ExplorerAvatar
 }
 export default function useProgress() {
   const [progress, setProgress] = useState<Progress>(() => {
@@ -15,8 +20,10 @@ export default function useProgress() {
         saved &&
         typeof saved.stars === "number" &&
         Array.isArray(saved.completed)
-      )
-        return { sessions: 0, avatar: "fox", ...saved }
+      ) {
+        const avatar = explorerAvatars.find((option) => option === saved.avatar) ?? "fox"
+        return { sessions: 0, ...saved, avatar }
+      }
     } catch {
       /* The playground works even when browser storage is unavailable. */
     }
@@ -39,6 +46,6 @@ export default function useProgress() {
   return {
     progress,
     complete,
-    setAvatar: (avatar: string) => setProgress((p) => ({ ...p, avatar })),
+    setAvatar: (avatar: ExplorerAvatar) => setProgress((p) => ({ ...p, avatar })),
   }
 }

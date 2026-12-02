@@ -44,8 +44,8 @@ Open three VS Code terminals in the `littleworld` folder and keep them running.
 ## How it works
 
 - **Play and Create** let kids choose activities, earn stars, read Pip stories, and draw. Quizzes offer hints, skipping, and adjustable difficulty. The drawing canvas includes an eraser, Undo, and Redo.
-- **Shop and Workshops** let kids try samples under **Explore more** and save favourites to **My picks**. Picks, drawings, and activity progress stay on the device.
-- **Grown-ups corner** lets a verified guardian review picks and send, edit, or cancel requests under **Kit requests** and **Workshop requests**. Use the [local demo accounts](backend/README.md#demo-accounts).
+- **Shop and Workshops** let kids try samples under **Explore more**, save favourites to **My picks**, and select **Ask my parent/guardian** for a saved item. Picks, drawings, and activity progress stay on the device.
+- **Parents/guardian** shows the active explorer avatar and has **Sign in** and **Sign out** controls. Signed-in guardians can decline or choose **Approve and send** under **Child requests**, and manage sent requests under **Kit requests** and **Workshop requests**. Children see the decision in **My picks** on the same device. Difficulty, the break reminder, and accessibility preferences are saved in that browser. Use the [local demo accounts](backend/README.md#demo-accounts).
 
 For a hosted class demo, use the [cloud Firebase setup](backend/README.md#use-cloud-firebase-for-the-demo) and [frontend environment template](frontend/.env.example).
 

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import Icon from "../components/Icon"
-import { maxPickQuantity, type CatalogPick } from "../hooks/usePicks"
+import { canAskForPick, describeRequestUpdate, maxPickQuantity, type CatalogPick } from "../hooks/usePicks"
 import type { CatalogItem, CatalogKind } from "./Catalog"
 import CatalogSample from "./CatalogSample"
 
@@ -68,8 +68,9 @@ export function PickDetails({
   )
 }
 
-export default function MyPicks({ picks, onRemove }: {
+export default function MyPicks({ picks, onAsk, onRemove }: {
   picks: CatalogPick[]
+  onAsk: (pick: CatalogPick) => void
   onRemove: (pick: CatalogPick) => void
 }) {
   const [notice, setNotice] = useState("")
@@ -85,20 +86,37 @@ export default function MyPicks({ picks, onRemove }: {
             <li className="request-card" key={`${pick.kind}-${pick.id}`}>
               <div>
                 <h3>{pick.name}</h3>
-                <p>{pick.kind === "services" ? "Workshop" : `Activity kit · Quantity ${pick.quantity}`}</p>
+                <p>{pick.kind === "services" ? "Workshop" : `Activity kit · Saved quantity ${pick.quantity}`}</p>
+                <p>{describeRequestUpdate(pick.requestUpdate)}</p>
               </div>
-              <button
-                className="secondary-button"
-                type="button"
-                aria-label={`Remove ${pick.name}`}
-                onClick={() => {
-                  onRemove(pick)
-                  setNotice(`${pick.name} removed.`)
-                  requestAnimationFrame(() => status.current?.focus())
-                }}
-              >
-                Remove
-              </button>
+              <div className="button-row request-actions">
+                {canAskForPick(pick) && (
+                  <button
+                    className="primary-button"
+                    type="button"
+                    aria-label={`Ask my parent/guardian about ${pick.name}`}
+                    onClick={() => {
+                      onAsk(pick)
+                      setNotice(`${pick.name} is waiting for your parent/guardian to review.`)
+                      requestAnimationFrame(() => status.current?.focus())
+                    }}
+                  >
+                    Ask my parent/guardian
+                  </button>
+                )}
+                <button
+                  className="secondary-button"
+                  type="button"
+                  aria-label={`Remove ${pick.name}`}
+                  onClick={() => {
+                    onRemove(pick)
+                    setNotice(`${pick.name} removed.`)
+                    requestAnimationFrame(() => status.current?.focus())
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
             </li>
           ))}
         </ul>
