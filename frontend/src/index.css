@@ -460,6 +460,10 @@ svg { flex-shrink: 0; }
 .large-text :is(.answer-button, .quiz-feedback) { font-size: 22px; }
 .large-text .nav-button { font-size: 17px; }
 @keyframes pop { from { transform: scale(.7) rotate(-10deg); } to { transform: scale(1) rotate(0); } }
+@media (width > 950px) {
+  html { scroll-padding-block-start: 120px; }
+  .site-header { position: sticky; inset-block-start: 0; z-index: 10; }
+}
 @media (max-width: 1150px) {
   .header-inner { padding: 24px 28px; gap: 15px; }
   .main-container { padding: 0 28px; }
