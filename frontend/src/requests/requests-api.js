@@ -37,6 +37,9 @@ export async function apiRequest(path, { method = "GET", body, token, signal } =
   return result
 }
 
+/** @typedef {{ email: string, token: string }} GuardianSession */
+
+/** @returns {Promise<GuardianSession>} */
 export async function signInGuardian(email, password) {
   const token = await getGuardianToken(email, password)
   try {

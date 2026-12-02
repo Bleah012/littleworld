@@ -9,11 +9,14 @@ import Illustration, {
 } from "./components/Illustration"
 import Modal from "./components/Modal"
 import Adventure, { playDifficulties, type Difficulty } from "./activities/Adventure"
-import usePicks from "./hooks/usePicks"
-import useProgress from "./hooks/useProgress"
+import GuardianSignIn from "./auth/GuardianSignIn.jsx"
+import usePicks, { type CatalogPick } from "./hooks/usePicks"
+import usePlayPreferences, { breakReminderMinutes } from "./hooks/usePlayPreferences"
+import useProgress, { explorerAvatars, explorerNames } from "./hooks/useProgress"
 import Catalog, { type CatalogItem, type CatalogKind } from "./requests/Catalog"
 import MyPicks, { PickDetails } from "./requests/MyPicks"
 import RequestsPanel from "./requests/RequestsPanel.jsx"
+import type { GuardianSession } from "./requests/requests-api.js"
 
 type Page = "Home" | "Play" | "Shop" | "Workshops" | "Create" | "My Stars"
 const nav: {
@@ -100,20 +103,21 @@ export default function App() {
   const [page, setPage] = useState<Page>("Home")
   const [activityCategory, setActivityCategory] = useState<ActivityCategory>("All")
   const [activity, setActivity] = useState<World | null>(null)
-  const [sound, setSound] = useState(false)
-  const [modal, setModal] = useState<"avatar" | "parent" | "accessibility" | "pick-details" | "picks" | CatalogKind | null>(null)
+  const [modal, setModal] = useState<"avatar" | "parent" | "guardian-sign-in" | "accessibility" | "pick-details" | "picks" | CatalogKind | null>(null)
+  const [guardianSession, setGuardianSession] = useState<GuardianSession | null>(null)
   const main = useRef<HTMLElement>(null)
   const worldGrid = useRef<HTMLDivElement>(null)
   const worldLayout = useRef<ReturnType<typeof createLayout> | null>(null)
   const dialogOpener = useRef<HTMLButtonElement>(null)
   const [selectedItem, setSelectedItem] = useState<{ kind: CatalogKind; item: CatalogItem } | null>(null)
-  const [largeText, setLargeText] = useState(false)
-  const [reducedMotion, setReducedMotion] = useState(false)
+  const [childRequestToReview, setChildRequestToReview] = useState<CatalogPick | null>(null)
   const [homeMotionPaused, setHomeMotionPaused] = useState(false)
-  const [difficulty, setDifficulty] = useState<Difficulty>("Auto")
-  const [breakReminder, setBreakReminder] = useState(0)
+  const { preferences, updatePreferences } = usePlayPreferences()
+  const { sound, largeText, reducedMotion, difficulty, breakReminder } = preferences
   const { progress, complete, setAvatar } = useProgress()
-  const { picks, savePick, removePick } = usePicks()
+  const activeExplorer = explorerNames[progress.avatar]
+  const { picks, savePick, removePick, updatePickRequest } = usePicks()
+  const childRequests = picks.filter((pick) => pick.requestUpdate?.status === "pending")
   const selectedPick = selectedItem && picks.find((pick) =>
     pick.kind === selectedItem.kind && pick.id === selectedItem.item.id)
   const openParent = (trigger: HTMLButtonElement) => {
@@ -180,7 +184,7 @@ export default function App() {
   }
   const toggleSound = () => {
     if (sound && "speechSynthesis" in window) window.speechSynthesis.cancel()
-    setSound(!sound)
+    updatePreferences({ sound: !sound })
     if (!sound && "speechSynthesis" in window) {
       const u = new SpeechSynthesisUtterance(
         "Hello, little explorer! I'm Pip. Let's discover something wonderful.",
@@ -203,11 +207,11 @@ export default function App() {
       </label>
       <label className="setting-row">
         <span>Larger text</span>
-        <input type="checkbox" checked={largeText} onChange={(event) => setLargeText(event.target.checked)} />
+        <input type="checkbox" checked={largeText} onChange={(event) => updatePreferences({ largeText: event.target.checked })} />
       </label>
       <label className="setting-row">
         <span>Less animation</span>
-        <input type="checkbox" checked={reducedMotion} onChange={(event) => setReducedMotion(event.target.checked)} />
+        <input type="checkbox" checked={reducedMotion} onChange={(event) => updatePreferences({ reducedMotion: event.target.checked })} />
       </label>
     </>
   )
@@ -223,7 +227,7 @@ export default function App() {
         <div>
           <button type="button" onClick={() => setModal("accessibility")}>Accessibility</button>
           <button type="button" onClick={(event) => openParent(event.currentTarget)}>
-            For grown-ups
+            Parents/guardian
           </button>
         </div>
       </div>
@@ -585,7 +589,7 @@ export default function App() {
           <button
             onClick={(event) => openParent(event.currentTarget)}
           >
-            Grown-ups corner{" "}
+            Parents/guardian{" "}
             <Icon name="arrow" size={15} />
           </button>
         </div>
@@ -611,7 +615,7 @@ export default function App() {
           sound={sound}
           toggleSound={toggleSound}
           difficulty={difficulty}
-          onDifficultyChange={setDifficulty}
+          onDifficultyChange={(difficulty) => updatePreferences({ difficulty })}
           playMinutes={breakReminder}
           onComplete={complete}
           onClose={() => {
@@ -624,7 +628,7 @@ export default function App() {
         <Modal title="Who's exploring today?" onClose={() => setModal(null)}>
           <p className="modal-description">Pick your little adventure buddy.</p>
           <div className="avatar-choices">
-            {["fox", "panda", "bunny"].map((a) => (
+            {explorerAvatars.map((a) => (
               <button
                 key={a}
                 className={progress.avatar === a ? "avatar-selected" : ""}
@@ -636,7 +640,7 @@ export default function App() {
                 <svg viewBox="70 20 190 190" aria-hidden="true">
                   <Fox variant={a} />
                 </svg>
-                <span>{a[0].toUpperCase() + a.slice(1)}</span>
+                <span>{explorerNames[a]}</span>
                 {progress.avatar === a && <Icon name="check" size={18} />}
               </button>
             ))}
@@ -648,9 +652,56 @@ export default function App() {
         </Modal>
       )}
       {modal === "parent" && (
-        <Modal title="Grown-ups corner" onClose={() => setModal(null)} returnFocus={dialogOpener}>
+        <Modal title="Parents/guardian" onClose={() => setModal(null)} returnFocus={dialogOpener}>
           <div className="parent-dashboard">
-            <p>A little snapshot of your explorer's journey.</p>
+            <div className="request-card">
+              <div className="flex items-center gap-3">
+                <div className="pip-mini shrink-0" aria-hidden="true">
+                  <svg viewBox="70 20 190 190"><Fox variant={progress.avatar} /></svg>
+                </div>
+                <div>
+                  <p>Active explorer <strong>{activeExplorer}</strong></p>
+                  <p role="status">{guardianSession ? "Guardian signed in" : "Guardian signed out"}</p>
+                </div>
+              </div>
+              <button
+                className={guardianSession ? "secondary-button" : "primary-button"}
+                type="button"
+                onClick={() => {
+                  if (guardianSession) setGuardianSession(null)
+                  else setModal("guardian-sign-in")
+                }}
+              >
+                {guardianSession ? "Sign out" : "Sign in"}
+              </button>
+            </div>
+            <h3>Child requests</h3>
+            {childRequests.length ? (
+              <ul className="request-list" aria-label="Child requests waiting for review">
+                {childRequests.map((pick) => (
+                  <li className="request-card" key={`${pick.kind}-${pick.id}`}>
+                    <div>
+                      <strong>{pick.name}</strong>
+                      <p>{pick.kind === "services" ? "Workshop" : `Activity kit · Quantity ${pick.quantity}`}</p>
+                      {pick.requestUpdate?.status === "pending" && pick.requestUpdate.explorerName && (
+                        <p>Asked by {pick.requestUpdate.explorerName}</p>
+                      )}
+                    </div>
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      aria-label={`Review child request: ${pick.name}`}
+                      onClick={() => {
+                        setChildRequestToReview(pick)
+                        setModal(pick.kind)
+                      }}
+                    >
+                      Review request
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p>No child requests waiting for review.</p>}
             <div className="button-row grown-ups-actions">
               <button className="primary-button" type="button" onClick={() => setModal("products")}>
                 Kit requests <Icon name="arrow" />
@@ -659,6 +710,7 @@ export default function App() {
                 Workshop requests <Icon name="arrow" />
               </button>
             </div>
+            <p>Request updates for saved items appear in My picks on this device.</p>
             <div className="parent-stats">
               <div>
                 <strong>{progress.stars}</strong>
@@ -692,7 +744,7 @@ export default function App() {
               <span>Difficulty</span>
               <select
                 value={difficulty}
-                onChange={(event) => setDifficulty(event.target.value as Difficulty)}
+                onChange={(event) => updatePreferences({ difficulty: event.target.value as Difficulty })}
               >
                 {playDifficulties.map((option) => <option key={option}>{option}</option>)}
               </select>
@@ -701,17 +753,26 @@ export default function App() {
               <span>Break reminder</span>
               <select
                 value={breakReminder}
-                onChange={(event) => setBreakReminder(Number(event.target.value))}
+                onChange={(event) => updatePreferences({ breakReminder: Number(event.target.value) })}
               >
-                <option value={0}>Off</option>
-                <option value={10}>10 minutes</option>
-                <option value={15}>15 minutes</option>
-                <option value={20}>20 minutes</option>
+                {breakReminderMinutes.map((minutes) => (
+                  <option key={minutes} value={minutes}>{minutes ? `${minutes} minutes` : "Off"}</option>
+                ))}
               </select>
             </label>
             <p className="privacy-note">
               <Icon name="lock" size={17} /> Activity progress stays on this device.
             </p>
+          </div>
+        </Modal>
+      )}
+      {modal === "guardian-sign-in" && (
+        <Modal title="Parents/guardian" onClose={() => setModal("parent")} returnFocus={dialogOpener}>
+          <div className="request-panel">
+            <GuardianSignIn onSignedIn={(session) => {
+              setGuardianSession(session)
+              setModal("parent")
+            }} />
           </div>
         </Modal>
       )}
@@ -740,16 +801,30 @@ export default function App() {
       )}
       {modal === "picks" && (
         <Modal title="My picks" returnFocus={dialogOpener} onClose={() => setModal(null)}>
-          <MyPicks picks={picks} onRemove={removePick} />
+          <MyPicks
+            picks={picks}
+            onAsk={(pick) => updatePickRequest(pick.kind, pick.id, { status: "pending", explorerName: activeExplorer })}
+            onRemove={removePick}
+          />
         </Modal>
       )}
       {(modal === "products" || modal === "services") && (
         <Modal key={modal} title={modal === "products" ? "Kit requests" : "Workshop requests"}
-          onClose={() => setModal(null)} returnFocus={dialogOpener}>
+          onClose={() => {
+            setChildRequestToReview(null)
+            setModal(null)
+          }} returnFocus={dialogOpener}>
           <RequestsPanel
             kind={modal}
             picks={picks}
-            onBack={() => setModal("parent")}
+            initialChildRequest={childRequestToReview}
+            session={guardianSession}
+            onSessionChange={setGuardianSession}
+            onRequestUpdate={updatePickRequest}
+            onBack={() => {
+              setChildRequestToReview(null)
+              setModal("parent")
+            }}
           />
         </Modal>
       )}
